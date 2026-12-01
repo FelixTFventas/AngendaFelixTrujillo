@@ -5,6 +5,8 @@ const { JSDOM } = require('jsdom');
 
 const html = readFileSync(require.resolve('../index.html'), 'utf8');
 const helpers = readFileSync(require.resolve('../dashboard.js'), 'utf8');
+const excelScript = readFileSync(require.resolve('../dashboard-excel.js'), 'utf8');
+const { readWorkbook } = require('./helpers/xlsx.cjs');
 const pickerScript = readFileSync(require.resolve('../property-picker.js'), 'utf8');
 const app = readFileSync(require.resolve('../app.js'), 'utf8');
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -24,6 +26,16 @@ function dashboardPayload(rows) {
 async function workspace(role = 'admin', options = {}) {
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'https://agenda.example/' });
   const window = dom.window;
+  window.TextEncoder = TextEncoder;
+  window.Blob = Blob;
+  const downloadBlobs = [];
+  const downloads = [];
+  const revokedURLs = [];
+  window.URL.createObjectURL = blob => { downloadBlobs.push(blob); return `blob:dashboard-${downloadBlobs.length}`; };
+  window.URL.revokeObjectURL = url => revokedURLs.push(url);
+  window.HTMLAnchorElement.prototype.click = function () {
+    if (this.download) downloads.push({ filename: this.download, url: this.href });
+  };
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   const profile = { id: 'user', full_name: 'Usuario', role, active: true, must_change_password: false,
@@ -124,6 +136,7 @@ async function workspace(role = 'admin', options = {}) {
   window.SUPABASE_CONFIG = { url: 'https://example.supabase.co', publishableKey: 'public' };
   window.supabase = { createClient: () => client };
   window.eval(helpers);
+  window.eval(excelScript);
   window.eval(pickerScript);
   window.eval(app);
   await settle();
@@ -136,6 +149,7 @@ async function workspace(role = 'admin', options = {}) {
     await settle();
   };
   return { dom, window, query, click, change, calls, saved, profile, propertyCalls, functionCalls, appointmentCalls, appointmentStore,
+    downloads, downloadBlobs, revokedURLs,
     setAppointmentResponse: callback => { appointmentResponse = callback; },
     setPropertyResponse: callback => { propertyResponse = callback; },
     setFunctionResponse: callback => { functionResponse = callback; },
@@ -1793,5 +1807,194 @@ test('una búsqueda comercial pendiente no reaparece ni consulta SIMI al pasar a
     await ui.click('#simiSyncButton');
     assert.equal(ui.propertyCalls.length, 1);
     assert.equal(ui.functionCalls.length, 0);
+  } finally { ui.dom.window.close(); }
+});
+
+test('admin y supervisora descargan un Excel real con las cuatro hojas y los indicadores visibles', async () => {
+  for (const role of ['admin', 'supervisor']) {
+    const ui = await workspace(role);
+    try {
+      assert.equal(ui.query('#dashboardExport').disabled, true);
+      ui.setResponse(async () => ({ data: detailedDashboard(), error: null }));
+      await ui.click('[data-section="dashboard"]');
+      assert.equal(ui.query('#dashboardExport').hidden, false);
+      assert.equal(ui.query('#dashboardExport').disabled, false);
+      const reads = ui.appointmentCalls.length;
+      await ui.click('#dashboardExport');
+      assert.equal(ui.downloads.length, 1);
+      assert.match(ui.downloads[0].filename, /^dashboard-citas_semana_\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.xlsx$/);
+      assert.equal(ui.downloadBlobs[0].type, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      const book = readWorkbook(await ui.downloadBlobs[0].arrayBuffer());
+      assert.deepEqual(book.sheets.map(sheet => sheet.name), ['Resumen', 'Por asesor', 'Por asunto', 'Por Captado']);
+      for (const sheet of book.sheets) {
+        const footer = sheet.rows.find(row => row[0] === 'Total seleccionado');
+        assert.deepEqual(footer.slice(-5), [14, 8, 2, 2, 2]);
+      }
+      assert.ok(book.sheets[3].rows.some(row => row[0] === 'Sin registrar'));
+      assert.ok(ui.query('#toast').textContent.includes('descarga de Excel se inició'));
+      assert.equal(ui.calls.length, 1);
+      assert.equal(ui.appointmentCalls.length, reads);
+      assert.equal(ui.functionCalls.length, 0);
+      assert.equal(ui.propertyCalls.length, 0);
+    } finally { ui.dom.window.close(); }
+  }
+});
+
+test('Excel usa el periodo, equipo y asesor actuales en las cuatro hojas', async () => {
+  const ui = await workspace();
+  try {
+    await ui.click('[data-section="dashboard"]');
+    await ui.change('#dashboardAdvisor', 'a');
+    await ui.click('#dashboardExport');
+    let book = readWorkbook(await ui.downloadBlobs.at(-1).arrayBuffer());
+    for (const sheet of book.sheets) {
+      assert.deepEqual(sheet.rows.find(row => row[0] === 'Total seleccionado').slice(-5), [8, 5, 1, 1, 1]);
+      assert.equal(sheet.cells.get('D3'), 'Ana <Ventas>');
+    }
+    await ui.change('#dashboardTeam', 'rental');
+    assert.equal(ui.query('#dashboardAdvisor').value, 'all');
+    await ui.click('#dashboardExport');
+    book = readWorkbook(await ui.downloadBlobs.at(-1).arrayBuffer());
+    for (const sheet of book.sheets) {
+      assert.deepEqual(sheet.rows.find(row => row[0] === 'Total seleccionado').slice(-5), [4, 2, 1, 0, 1]);
+      assert.equal(sheet.cells.get('B3'), 'Arrendamientos');
+      assert.equal(sheet.cells.get('D3'), 'Todos');
+    }
+    await ui.click('[data-period="month"]');
+    await ui.change('#dashboardDate', '2028-02');
+    await ui.click('#dashboardExport');
+    assert.equal(ui.downloads.at(-1).filename, 'dashboard-citas_mes_2028-02-01_2028-02-29.xlsx');
+    book = readWorkbook(await ui.downloadBlobs.at(-1).arrayBuffer());
+    for (const sheet of book.sheets) {
+      assert.equal(sheet.cells.get('B2'), 'Mes');
+      assert.equal(sheet.cells.get('D2'), '2028-02-01');
+      assert.equal(sheet.cells.get('F2'), '2028-02-29');
+    }
+  } finally { ui.dom.window.close(); }
+});
+
+test('Excel se bloquea al cargar o fallar y una respuesta antigua no habilita exportar el periodo equivocado', async () => {
+  const ui = await workspace();
+  try {
+    const pending = [];
+    ui.setResponse(() => new Promise(resolve => pending.push(resolve)));
+    await ui.click('[data-section="dashboard"]');
+    assert.equal(ui.query('#dashboardExport').disabled, true);
+    ui.window.exportDashboard();
+    assert.equal(ui.downloads.length, 0);
+    await ui.click('#dashboardNext');
+    pending[0]({ data: dashboardPayload(sample), error: null });
+    await settle();
+    assert.equal(ui.query('#dashboardExport').disabled, true);
+    pending[1]({ data: null, error: { message: 'Error de red' } });
+    await settle();
+    assert.equal(ui.query('#dashboardExport').disabled, true);
+    ui.window.exportDashboard();
+    assert.equal(ui.downloads.length, 0);
+    ui.setResponse(async () => ({ data: sample, error: null }));
+    await ui.click('#dashboardRetry');
+    assert.equal(ui.query('#dashboardExport').disabled, false);
+    await ui.click('#dashboardExport');
+    assert.equal(ui.downloads.length, 1);
+  } finally { ui.dom.window.close(); }
+});
+
+test('agregados incompletos impiden Excel pero un periodo vacío confirmado se puede descargar', async () => {
+  const ui = await workspace();
+  try {
+    const data = detailedDashboard();
+    data.sources = [];
+    ui.setResponse(async () => ({ data, error: null }));
+    await ui.click('[data-section="dashboard"]');
+    assert.equal(ui.query('#dashboardExport').disabled, true);
+    ui.window.exportDashboard();
+    assert.equal(ui.downloads.length, 0);
+    ui.setResponse(async () => ({ data: { protocol: 'outcomes-v1', advisors: [], subjects: [], sources: [] }, error: null }));
+    await ui.click('#dashboardRetry');
+    await ui.click('#dashboardExport');
+    const book = readWorkbook(await ui.downloadBlobs[0].arrayBuffer());
+    for (const sheet of book.sheets) assert.deepEqual(sheet.rows.find(row => row[0] === 'Total seleccionado').slice(-5), [0, 0, 0, 0, 0]);
+  } finally { ui.dom.window.close(); }
+});
+
+test('asesores, contraseña temporal y cuentas sin acceso no pueden exportar incluso llamando la función directamente', async () => {
+  for (const [role, profile] of [
+    ['advisor', { can_manage_team_appointments: true }],
+    ['advisor', { can_manage_team_appointments: false }],
+    ['admin', { must_change_password: true }],
+    ['admin', { active: false }],
+  ]) {
+    const ui = await workspace(role, { profile });
+    try {
+      ui.window.showSection('dashboard');
+      await settle();
+      assert.equal(ui.query('#dashboardExport').hidden, true);
+      assert.equal(ui.query('#dashboardExport').disabled, true);
+      ui.window.exportDashboard();
+      assert.equal(ui.downloads.length, 0);
+      assert.equal(ui.calls.length, 0);
+    } finally { ui.dom.window.close(); }
+  }
+});
+
+test('cerrar sesión invalida Excel y una carga pendiente no vuelve a habilitarlo', async () => {
+  const ui = await workspace();
+  try {
+    await ui.click('[data-section="dashboard"]');
+    ui.window.showSection('agenda');
+    ui.window.exportDashboard();
+    assert.equal(ui.downloads.length, 0);
+    let finish;
+    ui.setResponse(() => new Promise(resolve => { finish = resolve; }));
+    await ui.click('[data-section="dashboard"]');
+    await ui.click('#logoutButton');
+    finish({ data: dashboardPayload(sample), error: null });
+    await settle();
+    assert.equal(ui.query('#dashboardExport').disabled, true);
+    assert.equal(ui.query('#dashboardExport').hidden, true);
+    ui.window.exportDashboard();
+    assert.equal(ui.downloads.length, 0);
+  } finally { ui.dom.window.close(); }
+});
+
+test('Excel limpia el enlace temporal, libera el archivo y permite volver a descargar', async () => {
+  const ui = await workspace();
+  try {
+    await ui.click('[data-section="dashboard"]');
+    const release = [];
+    const original = ui.window.setTimeout;
+    ui.window.setTimeout = (callback, delay, ...args) => {
+      if (delay === 1000) { release.push(callback); return 0; }
+      return original(callback, delay, ...args);
+    };
+    await ui.click('#dashboardExport');
+    assert.equal(ui.query('a[download]'), null);
+    assert.equal(ui.query('#dashboardExport').disabled, false);
+    assert.equal(release.length, 1);
+    release[0]();
+    assert.deepEqual(ui.revokedURLs, ['blob:dashboard-1']);
+    await ui.click('#dashboardExport');
+    assert.equal(ui.downloads.length, 2);
+    release[1]();
+    assert.deepEqual(ui.revokedURLs, ['blob:dashboard-1', 'blob:dashboard-2']);
+  } finally { ui.dom.window.close(); }
+});
+
+test('un fallo al generar Excel no borra los indicadores ni deja bloqueado el botón', async () => {
+  const ui = await workspace();
+  try {
+    await ui.click('[data-section="dashboard"]');
+    const original = ui.window.DashboardExcel.create;
+    const totals = ui.query('#dashboardTotals').textContent;
+    ui.window.DashboardExcel.create = () => { throw new Error('Fallo de descarga'); };
+    await ui.click('#dashboardExport');
+    assert.equal(ui.downloads.length, 0);
+    assert.equal(ui.query('#dashboardExport').disabled, false);
+    assert.equal(ui.query('#dashboardTotals').textContent, totals);
+    assert.ok(ui.query('#toast').textContent.includes('No fue posible generar el Excel'));
+    assert.equal(ui.query('a[download]'), null);
+    ui.window.DashboardExcel.create = original;
+    await ui.click('#dashboardExport');
+    assert.equal(ui.downloads.length, 1);
   } finally { ui.dom.window.close(); }
 });

@@ -123,6 +123,19 @@ Para el proyecto que ya tiene Captado y el catálogo SIMI funcionando:
 - Las citas eliminadas definitivamente no forman parte de las estadísticas.
 - Los permisos de lectura de la agenda no cambian: todos los usuarios activos siguen consultando las citas. La restricción adicional se aplica a la pestaña y a la función de indicadores.
 
+### Descargar el Dashboard en Excel
+
+- El botón **Descargar Excel** aparece junto a los filtros, tanto en escritorio como en celular, para administradores y supervisoras con acceso al Dashboard.
+- Descarga un archivo **`.xlsx` real** con cuatro hojas: **Resumen**, **Por asesor**, **Por asunto** y **Por Captado**.
+- Todas las hojas respetan el periodo semanal o mensual, equipo y asesor seleccionados. Registran las fechas inicial y final incluidas, los filtros y la fecha de generación en UTC.
+- Incluye **Total, Realizadas, Arrendadas, Canceladas y Sin resultado**, con totales numéricos, encabezados fijos, filtros de columnas y resumen por equipo. Conserva los asuntos históricos, Otros, Sin registrar, asesores activos sin citas e inactivos con historial.
+- El botón permanece deshabilitado mientras se cargan los indicadores o si la respuesta es incompleta o falla. Un periodo vacío confirmado sí puede descargarse con ceros.
+- Usa exclusivamente los agregados completos ya cargados: no consulta citas individuales, no devuelve campos adicionales de cliente, teléfono, dirección o Notas y no contacta a SIMI. Los textos se escriben como texto, nunca como fórmulas, macros ni enlaces externos.
+- El archivo se genera localmente en el navegador, sin enviar los indicadores a otro servicio ni cargar una biblioteca desde un CDN. Una descarga fallida no borra los indicadores y permite volver a intentar.
+- Ejemplo de nombre: `dashboard-citas_mes_2026-12-01_2026-12-31.xlsx`. El navegador lo guarda en su ubicación de descargas o solicita una ubicación, según su configuración.
+
+**Activación si el Dashboard ya funciona:** publica juntos `index.html`, `app.js`, `dashboard.js` y el nuevo **`dashboard-excel.js`**. Recarga con **Ctrl + F5**, abre Dashboard, selecciona los filtros y pulsa **Descargar Excel**. No ejecutes SQL ni vuelvas a desplegar Edge Functions o sincronizar SIMI para este cambio.
+
 ## Asunto Otros: reservar un espacio en la agenda
 
 - **Otros** se añade a los siete asuntos existentes. Permite registrar reuniones, capacitaciones y otras actividades sin inventar un cliente.

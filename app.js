@@ -439,6 +439,7 @@ function resetDashboard() {
   document.querySelector('#dashboardStatus').textContent = '';
   document.querySelector('#dashboardRetry').hidden = true;
   document.querySelector('#dashboardResults').setAttribute('aria-busy', 'false');
+  document.querySelector('#dashboardExport').disabled = true;
 }
 
 function updateDashboardPeriod() {
@@ -476,6 +477,7 @@ function updateDashboardAdvisorOptions() {
 
 function renderDashboard() {
   if (!window.AppointmentDashboard.canView(currentProfile)) return;
+  document.querySelector('#dashboardExport').disabled = !dashboardLoaded;
   const { filterRows, totals, groupCategories } = window.AppointmentDashboard;
   const rows = filterRows(dashboardData, dashboardTeam.value, dashboardAdvisor.value);
   const number = value => new Intl.NumberFormat('es-CO').format(value);
@@ -509,6 +511,35 @@ function renderDashboard() {
     document.querySelector('#dashboardStatus').textContent = counts.total
       ? 'Indicadores actualizados para el periodo y filtros seleccionados.'
       : 'No hay citas en el periodo y filtros seleccionados.';
+  }
+}
+
+function exportDashboard() {
+  if (!window.AppointmentDashboard.canView(currentProfile) || dashboardView.hidden || !dashboardLoaded) return;
+  const button = document.querySelector('#dashboardExport');
+  let link;
+  let url;
+  button.disabled = true;
+  try {
+    const report = window.DashboardExcel.create({
+      protocol: 'outcomes-v1', advisors: dashboardData, subjects: dashboardSubjects, sources: dashboardSources,
+    }, { date: dashboardDate, mode: dashboardMode, team: dashboardTeam.value, advisor: dashboardAdvisor.value });
+    const blob = new Blob([report.bytes], { type: report.mimeType });
+    url = window.URL.createObjectURL(blob);
+    link = document.createElement('a');
+    link.href = url;
+    link.download = report.filename;
+    document.body.append(link);
+    link.click();
+    showToast('La descarga de Excel se inició.');
+  } catch (error) {
+    showToast(error?.message === 'EXCEL_LIMIT'
+      ? 'Los indicadores superan el tamaño permitido por Excel. Selecciona un equipo o asesor y vuelve a intentar.'
+      : 'No fue posible generar el Excel. Vuelve a intentar.');
+  } finally {
+    link?.remove();
+    if (url) window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    button.disabled = !dashboardLoaded || !window.AppointmentDashboard.canView(currentProfile);
   }
 }
 
@@ -1166,6 +1197,7 @@ document.querySelector('#dashboardDate').addEventListener('change', event => {
 dashboardTeam.addEventListener('change', () => { updateDashboardAdvisorOptions(); renderDashboard(); });
 dashboardAdvisor.addEventListener('change', renderDashboard);
 document.querySelector('#dashboardRetry').addEventListener('click', loadDashboard);
+document.querySelector('#dashboardExport').addEventListener('click', exportDashboard);
 document.querySelector('#advisorsByTeam').addEventListener('click', event => {
   const card = event.target.closest('[data-advisor-id]');
   if (!card) return;
