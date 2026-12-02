@@ -327,7 +327,7 @@ test('el asunto seleccionado se guarda y se muestra en la agenda y el detalle', 
     await ui.change('#subject', 'Entrega al arrendatario');
     await ui.change('#team', 'sales');
     await ui.change('#advisor', 'advisor');
-    await ui.change('#captureSource', 'WhatsApp');
+    await ui.change('#captureSource', 'Avisos');
     ui.query('#client').value = 'Cliente';
     assert.equal(ui.query('#appointmentForm').checkValidity(), true);
     await ui.window.saveAppointment({ preventDefault() {} });
@@ -363,7 +363,7 @@ test('se puede reemplazar un asunto antiguo por una opción de la lista', async 
   try {
     ui.window.openAppointmentDialog(ui.window.mapAppointment(oldAppointment));
     await ui.change('#subject', 'Visita comercial');
-    await ui.change('#captureSource', 'WhatsApp');
+    await ui.change('#captureSource', 'Avisos');
     await ui.window.saveAppointment({ preventDefault() {} });
     assert.equal(ui.saved[0].payload.subject, 'Visita comercial');
     ui.window.openAppointmentDialog(ui.window.mapAppointment({ ...oldAppointment, subject: 'Visita comercial' }));
@@ -390,7 +390,7 @@ test('los asuntos antiguos no se acumulan ni se ofrecen al crear nuevas citas', 
   } finally { ui.dom.window.close(); }
 });
 
-const captureSources = ['WhatsApp', 'Fijo', 'Finca Raíz', 'Proppit', 'Ciencuadras', 'Facebook', 'Instagram'];
+const captureSources = ['Fijo', 'Finca Raíz', 'Proppit', 'Ciencuadras', 'Facebook', 'Instagram', 'Avisos', 'Pagina Web'];
 
 test('Captado está debajo del inmueble y solo se vuelve obligatorio al seleccionar Visita comercial', async () => {
   for (const role of ['admin', 'supervisor', 'advisor']) {
@@ -652,7 +652,7 @@ test('seleccionar un inmueble guarda una copia de sus datos y enlaza la publicac
     await ui.change('#subject', 'Visita comercial');
     await ui.change('#team', 'sales');
     await ui.change('#advisor', 'advisor');
-    await ui.change('#captureSource', 'WhatsApp');
+    await ui.change('#captureSource', 'Avisos');
     ui.query('#client').value = 'Cliente';
     await searchProperty(ui);
     await ui.click('[data-simi-code="459-7337"]');
@@ -1205,7 +1205,7 @@ async function fillNewAppointment(ui, subject = 'Entrega al arrendatario') {
   await ui.change('#subject', subject);
   await ui.change('#team', 'sales');
   await ui.change('#advisor', 'advisor');
-  await ui.change('#captureSource', 'WhatsApp');
+  await ui.change('#captureSource', 'Avisos');
   ui.query('#date').value = '2026-11-24';
   ui.query('#client').value = 'Cliente nuevo de prueba';
 }
@@ -1683,7 +1683,7 @@ test('cambiar entre Otros y una visita restaura el formulario, validaciones y bo
     assert.equal(ui.query('#client').value, 'Cliente nuevo de prueba');
     assert.equal(ui.query('#phone').value, '3001234567');
     assert.equal(ui.query('#property').value, 'Dirección de prueba');
-    assert.equal(ui.query('#captureSource').value, 'WhatsApp');
+    assert.equal(ui.query('#captureSource').value, 'Avisos');
     assert.equal(ui.query('#status').value, 'completed');
     assert.equal(ui.query('#status').disabled, false);
     assert.equal(ui.query('#client').required, true);
@@ -1996,5 +1996,140 @@ test('un fallo al generar Excel no borra los indicadores ni deja bloqueado el bo
     ui.window.DashboardExcel.create = original;
     await ui.click('#dashboardExport');
     assert.equal(ui.downloads.length, 1);
+  } finally { ui.dom.window.close(); }
+});
+
+test('Captado ofrece ocho medios actuales y no ofrece WhatsApp para una cita nueva', async () => {
+  const ui = await workspace('admin');
+  try {
+    await ui.click('#newAppointment');
+    const source = ui.query('#captureSource');
+    assert.deepEqual(Array.from(source.options).filter(option => option.value && !option.hidden && !option.disabled).map(option => option.textContent), captureSources);
+    assert.equal(source.querySelector('option[value="WhatsApp"]'), null);
+    assert.equal(source.options.length, 9);
+  } finally { ui.dom.window.close(); }
+});
+
+test('editar una cita histórica con WhatsApp lo conserva sin exigir reemplazo ni perder datos', async () => {
+  const appointment = { ...oldAppointment, subject: 'Visita comercial', status: 'confirmed', capture_source: 'WhatsApp' };
+  const ui = await workspace('admin', { advisors: appointmentAdvisors, appointments: [appointment] });
+  try {
+    ui.window.openAppointmentDialog(ui.window.mapAppointment(appointment));
+    const source = ui.query('#captureSource');
+    assert.equal(source.value, 'WhatsApp');
+    const legacy = source.querySelector('[data-legacy-capture-source]');
+    assert.equal(legacy.textContent, 'WhatsApp (histórico)');
+    assert.equal(legacy.disabled, true);
+    assert.equal(legacy.hidden, true);
+    assert.equal(source.checkValidity(), true);
+    assert.equal(ui.query('#appointmentForm').checkValidity(), true);
+    assert.ok(ui.query('#captureSourceHint').textContent.includes('Se conserva si no eliges otro'));
+    ui.query('#notes').value = 'Actualizar únicamente la nota';
+    await ui.window.saveAppointment({ preventDefault() {} });
+    assert.equal(ui.saved[0].payload.capture_source, 'WhatsApp');
+    assert.equal(ui.saved[0].payload.status, 'confirmed');
+    assert.equal(ui.saved[0].payload.client, appointment.client);
+    assert.equal(ui.saved[0].payload.notes, 'Actualizar únicamente la nota');
+    ui.window.openDetails(appointment.id);
+    const detail = Array.from(ui.query('#detailContent').querySelectorAll('.detail-item'))
+      .find(item => item.querySelector('.detail-label').textContent === 'Captado');
+    assert.equal(detail.querySelector('.detail-value').textContent, 'WhatsApp');
+  } finally { ui.dom.window.close(); }
+});
+
+test('WhatsApp histórico puede reemplazarse por Avisos o Pagina Web y no se ofrece al volver a editar', async () => {
+  for (const value of ['Avisos', 'Pagina Web']) {
+    const appointment = { ...oldAppointment, subject: 'Visita comercial', capture_source: 'WhatsApp' };
+    const ui = await workspace('admin', { advisors: appointmentAdvisors, appointments: [appointment] });
+    try {
+      ui.window.openAppointmentDialog(ui.window.mapAppointment(appointment));
+      await ui.change('#captureSource', value);
+      assert.equal(ui.query('#captureSourceHint').textContent.includes('histórico'), false);
+      await ui.window.saveAppointment({ preventDefault() {} });
+      assert.equal(ui.saved[0].payload.capture_source, value);
+      await settle();
+      ui.window.openDetails(appointment.id);
+      await ui.click('#editAppointment');
+      assert.equal(ui.query('#captureSource').value, value);
+      assert.equal(ui.query('#captureSource option[value="WhatsApp"]'), null);
+      assert.equal(ui.query('#captureSource').required, true);
+    } finally { ui.dom.window.close(); }
+  }
+});
+
+test('la opción histórica no se duplica ni pasa a otros formularios o citas nuevas', async () => {
+  const appointment = { ...oldAppointment, subject: 'Visita comercial', capture_source: 'WhatsApp' };
+  const ui = await workspace('admin', { advisors: appointmentAdvisors, appointments: [appointment] });
+  try {
+    for (let index = 0; index < 2; index += 1) {
+      ui.window.openAppointmentDialog(ui.window.mapAppointment(appointment));
+      assert.equal(ui.query('#captureSource').querySelectorAll('[data-legacy-capture-source]').length, 1);
+      ui.query('#appointmentDialog').close();
+    }
+    ui.window.openAppointmentDialog(ui.window.mapAppointment({ ...appointment, capture_source: 'Pagina Web' }));
+    assert.equal(ui.query('#captureSource').value, 'Pagina Web');
+    assert.equal(ui.query('#captureSource option[value="WhatsApp"]'), null);
+    ui.query('#appointmentDialog').close();
+    await ui.click('#newAppointment');
+    assert.equal(ui.query('#captureSource').value, '');
+    assert.equal(ui.query('#captureSource option[value="WhatsApp"]'), null);
+    assert.equal(ui.query('#captureSourceHint').textContent.includes('histórico'), false);
+  } finally { ui.dom.window.close(); }
+});
+
+test('el formulario rechaza asignar WhatsApp nuevo aunque se añada la opción manualmente', async () => {
+  const ui = await workspace('admin', { advisors: appointmentAdvisors });
+  try {
+    await fillNewAppointment(ui, 'Visita comercial');
+    ui.query('#captureSource').add(new ui.window.Option('WhatsApp', 'WhatsApp'));
+    await ui.change('#captureSource', 'WhatsApp');
+    await ui.window.saveAppointment({ preventDefault() {} });
+    assert.equal(ui.saved.length, 0);
+    assert.ok(ui.query('#toast').textContent.includes('solo se conserva en citas antiguas'));
+  } finally { ui.dom.window.close(); }
+});
+
+test('Avisos y Pagina Web sin migración indican el script nuevo y conservan el formulario', async () => {
+  for (const value of ['Avisos', 'Pagina Web']) {
+    const ui = await workspace('admin', { advisors: appointmentAdvisors,
+      saveError: { code: '23514', message: 'new row violates check constraint "appointments_capture_source_check"' } });
+    try {
+      await fillNewAppointment(ui, 'Visita comercial');
+      await ui.change('#captureSource', value);
+      await ui.window.saveAppointment({ preventDefault() {} });
+      assert.equal(ui.query('#appointmentDialog').open, true);
+      assert.equal(ui.query('#captureSource').value, value);
+      assert.equal(ui.query('#client').value, 'Cliente nuevo de prueba');
+      assert.equal(ui.query('#saveAppointment').disabled, false);
+      assert.ok(ui.query('#toast').textContent.includes('supabase/update-appointment-capture-sources.sql'));
+    } finally { ui.dom.window.close(); }
+  }
+});
+
+test('el Dashboard y Excel distinguen los medios nuevos de WhatsApp histórico con los mismos filtros', async () => {
+  const ui = await workspace();
+  try {
+    const data = detailedDashboard();
+    data.sources[0].label = 'Avisos';
+    data.sources[1].label = 'Pagina Web';
+    ui.setResponse(async () => ({ data, error: null }));
+    await ui.click('[data-section="dashboard"]');
+    for (const label of ['Avisos', 'Pagina Web', 'WhatsApp', 'Sin registrar']) {
+      assert.ok(ui.query('#dashboardSourcesRows').textContent.includes(label));
+    }
+    await ui.click('#dashboardExport');
+    let book = readWorkbook(await ui.downloadBlobs.at(-1).arrayBuffer());
+    for (const label of ['Avisos', 'Pagina Web', 'WhatsApp', 'Sin registrar']) {
+      assert.ok(book.sheets[3].rows.some(row => row[0] === label));
+    }
+    await ui.change('#dashboardAdvisor', 'a');
+    assert.equal(ui.query('#dashboardSourcesRows').textContent.includes('WhatsApp'), false);
+    await ui.click('#dashboardExport');
+    book = readWorkbook(await ui.downloadBlobs.at(-1).arrayBuffer());
+    assert.ok(book.sheets[3].rows.some(row => row[0] === 'Avisos'));
+    assert.ok(book.sheets[3].rows.some(row => row[0] === 'Pagina Web'));
+    assert.equal(book.sheets[3].rows.some(row => row[0] === 'WhatsApp'), false);
+    assert.deepEqual(book.sheets[3].rows.find(row => row[0] === 'Total seleccionado').slice(-5), [8, 5, 1, 1, 1]);
+    assert.equal(ui.calls.length, 1);
   } finally { ui.dom.window.close(); }
 });

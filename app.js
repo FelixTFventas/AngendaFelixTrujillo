@@ -609,6 +609,9 @@ function updateCaptureSourceRequirement(appointment = appointments.find(item => 
     : subject === 'Visita comercial'
       ? 'Esta cita antigua no tiene medio registrado. Puedes añadirlo de forma opcional.'
       : 'Opcional para este asunto. Solo es obligatorio para “Visita comercial”.';
+  if (source.value === 'WhatsApp') {
+    document.querySelector('#captureSourceHint').textContent += ' WhatsApp es un medio histórico. Se conserva si no eliges otro.';
+  }
 }
 
 function updateOtherNotesValidity() {
@@ -646,7 +649,16 @@ function openAppointmentDialog(appointment = null) {
     legacyOption.dataset.legacySubject = 'true';
     subject.add(legacyOption);
   }
-  appointmentForm.elements.captureSource.value = appointment?.captureSource || '';
+  const source = appointmentForm.elements.captureSource;
+  source.querySelectorAll('[data-legacy-capture-source]').forEach(option => option.remove());
+  if (appointment?.captureSource === 'WhatsApp') {
+    const legacyOption = new Option('WhatsApp (histórico)', 'WhatsApp');
+    legacyOption.dataset.legacyCaptureSource = 'true';
+    legacyOption.disabled = true;
+    legacyOption.hidden = true;
+    source.add(legacyOption);
+  }
+  source.value = appointment?.captureSource || '';
   appointmentForm.elements.id.value = appointment?.id || '';
   document.querySelector('#formDialogTitle').textContent = appointment ? 'Editar cita' : 'Nueva cita';
   document.querySelector('#formDialogDescription').textContent = appointment ? 'Actualiza la información y guarda los cambios.' : 'Registra los datos de la cita con el cliente.';
@@ -759,6 +771,11 @@ async function saveAppointment(event) {
     appointmentForm.elements.captureSource.focus();
     return;
   }
+  if (payload.capture_source === 'WhatsApp' && existing?.captureSource !== 'WhatsApp') {
+    showToast('WhatsApp solo se conserva en citas antiguas. Selecciona otro medio de captación.');
+    appointmentForm.elements.captureSource.focus();
+    return;
+  }
   if (!other && !payload.client) {
     showToast('Escribe el nombre del cliente.');
     appointmentForm.elements.client.focus();
@@ -813,6 +830,11 @@ async function saveAppointment(event) {
   }
   if (session !== appointmentsSession || write !== appointmentWriteRequest) return;
   if (error) {
+    if (error.code === '23514' && /appointments_capture_source_check/i.test(error.message || '')
+      && ['Avisos', 'Pagina Web'].includes(payload.capture_source)) {
+      showToast('Falta activar Avisos y Pagina Web en Supabase. Ejecuta supabase/update-appointment-capture-sources.sql. El formulario se conserva.');
+      return;
+    }
     if (other && error.code === '23514' && /appointments_client_check/i.test(error.message || '')) {
       showToast('Falta activar Otros en Supabase. Ejecuta supabase/add-other-appointment-subject.sql. El formulario se conserva.');
       return;
@@ -827,7 +849,7 @@ async function saveAppointment(event) {
     }
     const missingCaptureSource = ['PGRST204', '42703'].includes(error.code) && /capture_source/i.test(error.message || '');
     showToast(missingCaptureSource
-      ? 'Falta activar Captado en Supabase. Sigue los dos scripts de captación indicados en SUPABASE-SETUP.md.'
+      ? 'Falta activar Captado en Supabase. Sigue los scripts de captación indicados en SUPABASE-SETUP.md.'
       : readableError(error));
     return;
   }
@@ -1216,6 +1238,7 @@ appointmentForm.elements.subject.addEventListener('change', () => {
   if (appointmentForm.elements.subject.value === 'Otros') appointmentForm.elements.notes.focus();
 });
 appointmentForm.elements.notes.addEventListener('input', updateOtherNotesValidity);
+appointmentForm.elements.captureSource.addEventListener('change', () => updateCaptureSourceRequirement());
 grid.addEventListener('click', event => {
   const appointmentTarget = event.target.closest('[data-appointment-id]');
   if (appointmentTarget) {

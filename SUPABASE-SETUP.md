@@ -21,6 +21,8 @@ Para activar los resultados y el dashboard actual en un proyecto existente que y
 
 Para añadir **Captado**, ejecuta `supabase/add-appointment-capture-source.sql` y después `supabase/require-capture-source-for-commercial-visits.sql` en **SQL Editor**, antes de publicar el formulario actualizado. Si ya ejecutaste el primer archivo, ejecuta únicamente el segundo para ajustar la obligatoriedad a **Visita comercial**. Ninguno modifica las citas existentes. Tras publicar, recarga la aplicación en los dispositivos abiertos: las visitas comerciales nuevas necesitan el medio de captación. Las instalaciones nuevas ya incluyen la regla final en `supabase/schema.sql`.
 
+Para actualizar las opciones de Captado a **Avisos** y **Pagina Web**, retirando WhatsApp de las nuevas selecciones, ejecuta después `supabase/update-appointment-capture-sources.sql`. Si Captado ya funciona, ejecuta **solo este nuevo archivo**. Conserva WhatsApp histórico, sin reclasificar citas ni cambiar resultados o permisos. Consulta **Medio de captación de la cita → Activar Avisos y Pagina Web**.
+
 ## 2. Crear el administrador inicial
 
 1. Entra en **Authentication > Users**.
@@ -158,13 +160,28 @@ Ejecuta **solo este nuevo script** para habilitar Otros si ya activaste los resu
 
 ## Medio de captación de la cita
 
-- **Captado** aparece debajo de **Inmueble o dirección**, con las opciones WhatsApp, Fijo, Finca Raíz, Proppit, Ciencuadras, Facebook e Instagram.
+- **Captado** aparece debajo de **Inmueble o dirección**, con ocho opciones actuales: **Fijo, Finca Raíz, Proppit, Ciencuadras, Facebook, Instagram, Avisos y Pagina Web**.
+- WhatsApp ya no se ofrece en nuevas selecciones. Las citas antiguas conservan el valor original y lo muestran al editar como **WhatsApp (histórico)**, sin permitir seleccionarlo en otras citas.
+- Al editar una cita con WhatsApp puede mantenerse el medio sin cambios o sustituirse por una opción actual. Si se reemplaza y se guarda, no puede volver a asignarse WhatsApp. No se migran ni se agrupan automáticamente los registros antiguos bajo los nuevos medios.
+- Supabase acepta los ocho medios actuales y únicamente permite WhatsApp si la misma cita ya lo tenía; las nuevas asignaciones de WhatsApp se rechazan también fuera del formulario.
 - Es obligatorio al crear una cita con asunto **Visita comercial**, tanto en el formulario como en Supabase. Para los demás asuntos es opcional.
 - Se guarda en `appointments.capture_source` y se muestra también en el detalle y al editar.
 - Las visitas comerciales antiguas sin medio registrado conservan la compatibilidad: pueden editarse manteniendo el mismo asunto sin completar ese dato.
 - Al cambiar otro asunto a **Visita comercial**, hay que seleccionar el medio. Si una visita comercial ya tiene un medio, no puede eliminarse mientras mantenga ese asunto.
 - Para otros asuntos puede registrarse, cambiarse o eliminarse el medio, excepto en **Otros**, donde el campo se oculta. El formulario adapta la validación al cambiar el asunto sin borrar automáticamente la selección.
 - No cambia los permisos de creación o edición de citas. El dashboard de resultados incluye un desglose por este medio de captación.
+- El Dashboard y el Excel distinguen **Avisos**, **Pagina Web**, **WhatsApp** histórico y **Sin registrar**, aplicando los filtros habituales y sin alterar los totales.
+
+### Activar Avisos y Pagina Web
+
+Si Captado ya está funcionando:
+
+1. Abre **Supabase → SQL Editor → New query**.
+2. Copia todo el contenido de **`supabase/update-appointment-capture-sources.sql`**, pulsa **Run** y confirma que termine sin errores.
+3. Después publica juntos **`index.html`** y **`app.js`** actualizados.
+4. Recarga con **Ctrl + F5**. Comprueba las ocho opciones al crear una cita y que una cita antigua con WhatsApp conserve su medio al editarla.
+
+Ejecuta **solo este nuevo archivo** para esta actualización. No repitas `schema.sql` ni los SQL anteriores de Captado, resultados, Otros o SIMI. No requiere desplegar Edge Functions ni sincronizar el catálogo. Las instalaciones nuevas ya incluyen este ajuste en `schema.sql`. Los navegadores con una versión antigua deberán recargar: Supabase ya no permitirá crear citas nuevas con WhatsApp.
 
 ## Buscador de inmuebles SIMI
 
